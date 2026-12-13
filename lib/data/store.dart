@@ -356,6 +356,91 @@ class Store extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------
+  // Quản trị tài khoản & phân quyền
+  // ---------------------------------------------------------------------
+
+  bool isUsernameTaken(String username, {String? excludeId}) {
+    final normalized = username.trim().toLowerCase();
+    return staff.any(
+      (s) => s.id != excludeId && s.username.toLowerCase() == normalized,
+    );
+  }
+
+  bool canModifyAccount(String id) {
+    if (currentStaff?.id == id) return false;
+    final target = _firstWhereOrNull(staff, (s) => s.id == id);
+    if (target == null) return false;
+    if (target.isAdmin && target.active) {
+      final otherActiveAdmins = staff.where(
+        (s) => s.id != id && s.isAdmin && s.active,
+      );
+      if (otherActiveAdmins.isEmpty) return false;
+    }
+    return true;
+  }
+
+  Future<void> upsertStaff(Staff member) async {
+    final index = staff.indexWhere((s) => s.id == member.id);
+    if (index >= 0) {
+      staff[index] = member;
+    } else {
+      staff.add(member);
+    }
+    if (currentStaff?.id == member.id) {
+      currentStaff = member;
+    }
+    await _saveStaff();
+    notifyListeners();
+  }
+
+  Future<bool> toggleStaffActive(String id) async {
+    if (!canModifyAccount(id)) return false;
+    final index = staff.indexWhere((s) => s.id == id);
+    if (index < 0) return false;
+    staff[index] = staff[index].copyWith(active: !staff[index].active);
+    await _saveStaff();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> deleteStaff(String id) async {
+    if (!canModifyAccount(id)) return false;
+    staff.removeWhere((s) => s.id == id);
+    await _saveStaff();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> changeOwnPassword(
+    String currentPassword,
+    String newPassword,
+  ) async {
+    final me = currentStaff;
+    if (me == null || me.password != currentPassword) return false;
+    final updated = me.copyWith(password: newPassword);
+    final index = staff.indexWhere((s) => s.id == me.id);
+    if (index >= 0) {
+      staff[index] = updated;
+    }
+    currentStaff = updated;
+    await _saveStaff();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> resetStaffPassword(String id, String newPassword) async {
+    final index = staff.indexWhere((s) => s.id == id);
+    if (index < 0) return;
+    final updated = staff[index].copyWith(password: newPassword);
+    staff[index] = updated;
+    if (currentStaff?.id == id) {
+      currentStaff = updated;
+    }
+    await _saveStaff();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
   // Đăng nhập
   // ---------------------------------------------------------------------
 

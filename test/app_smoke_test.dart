@@ -113,4 +113,61 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Quản lý bảng giá'), findsOneWidget);
   });
+
+  testWidgets('quản lý tài khoản, phân quyền và đổi mật khẩu', (tester) async {
+    final (store, router) = await pumpApp(tester);
+
+    // Kỹ thuật viên không vào được trang tài khoản và gói cước
+    final tech = store.staff.firstWhere((s) => !s.isAdmin);
+    expect(store.login(tech.username, tech.password), isTrue);
+
+    router.go('/admin/tai-khoan');
+    await tester.pumpAndSettle();
+    expect(find.text('Quản lý tài khoản'), findsNothing);
+    expect(find.textContaining('Xin chào'), findsOneWidget);
+
+    router.go('/admin/goi-cuoc');
+    await tester.pumpAndSettle();
+    expect(find.text('Quản lý bảng giá'), findsNothing);
+
+    store.logout();
+
+    // Quản trị viên vào trang tài khoản, thêm nhân sự và đổi mật khẩu
+    expect(store.login('admin', '123456'), isTrue);
+    router.go('/admin/tai-khoan');
+    await tester.pumpAndSettle();
+    expect(find.text('Quản lý tài khoản'), findsOneWidget);
+
+    await tester.tap(find.text('Thêm tài khoản'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thêm tài khoản mới'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Họ và tên *'),
+      'Phạm Quốc Bảo',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Tên đăng nhập *'),
+      'baopq',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Mật khẩu khởi tạo *'),
+      '654321',
+    );
+    await tester.tap(find.text('Tạo tài khoản'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Phạm Quốc Bảo'), findsOneWidget);
+    expect(find.text('@baopq'), findsOneWidget);
+
+    // Đổi mật khẩu tài khoản mới và đăng nhập lại bằng mật khẩu mới
+    final created = store.staff.firstWhere((s) => s.username == 'baopq');
+    await store.resetStaffPassword(created.id, '999999');
+    store.logout();
+    expect(store.login('baopq', '999999'), isTrue);
+    expect(await store.changeOwnPassword('wrong', '111111'), isFalse);
+    expect(await store.changeOwnPassword('999999', '111111'), isTrue);
+    store.logout();
+    expect(store.login('baopq', '111111'), isTrue);
+  });
 }

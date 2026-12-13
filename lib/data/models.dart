@@ -262,6 +262,13 @@ extension StaffRoleX on StaffRole {
         StaffRole.admin => 'Quản trị viên',
         StaffRole.technician => 'Kỹ thuật viên',
       };
+
+  String get description => switch (this) {
+        StaffRole.admin =>
+          'Toàn quyền xử lý đơn, báo hỏng, gói cước và quản lý tài khoản.',
+        StaffRole.technician =>
+          'Xem và cập nhật đơn đăng ký, phiếu báo hỏng được phân công.',
+      };
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +297,26 @@ class Staff {
   final bool active;
 
   bool get isAdmin => role == StaffRole.admin;
+
+  Staff copyWith({
+    String? name,
+    String? username,
+    String? password,
+    StaffRole? role,
+    String? phone,
+    String? area,
+    bool? active,
+  }) =>
+      Staff(
+        id: id,
+        name: name ?? this.name,
+        username: username ?? this.username,
+        password: password ?? this.password,
+        role: role ?? this.role,
+        phone: phone ?? this.phone,
+        area: area ?? this.area,
+        active: active ?? this.active,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,

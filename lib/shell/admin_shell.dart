@@ -5,21 +5,39 @@ import 'package:provider/provider.dart';
 import '../core/app_info.dart';
 import '../data/models.dart';
 import '../data/store.dart';
+import '../pages/admin/accounts_page.dart';
 import '../widgets/ui.dart';
 
 class _AdminNav {
-  const _AdminNav(this.label, this.path, this.icon);
+  const _AdminNav(
+    this.label,
+    this.path,
+    this.icon, {
+    this.adminOnly = false,
+  });
 
   final String label;
   final String path;
   final IconData icon;
+  final bool adminOnly;
 }
 
 const List<_AdminNav> _adminNavEntries = [
   _AdminNav('Tổng quan', '/admin', Icons.dashboard_rounded),
   _AdminNav('Đơn đăng ký', '/admin/don', Icons.assignment_rounded),
   _AdminNav('Báo hỏng', '/admin/bao-hong', Icons.build_circle_outlined),
-  _AdminNav('Gói cước', '/admin/goi-cuoc', Icons.inventory_2_rounded),
+  _AdminNav(
+    'Gói cước',
+    '/admin/goi-cuoc',
+    Icons.inventory_2_rounded,
+    adminOnly: true,
+  ),
+  _AdminNav(
+    'Tài khoản',
+    '/admin/tai-khoan',
+    Icons.manage_accounts_rounded,
+    adminOnly: true,
+  ),
 ];
 
 class AdminShell extends StatelessWidget {
@@ -56,6 +74,7 @@ class AdminShell extends StatelessWidget {
       location: location,
       isActive: _isActive,
       onNavigate: go,
+      onChangePassword: () => showChangeOwnPasswordDialog(context),
       onLogout: logout,
       member: store.currentStaff,
     );
@@ -67,6 +86,11 @@ class AdminShell extends StatelessWidget {
               title: const Text('Quản trị nội bộ',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               actions: [
+                IconButton(
+                  tooltip: 'Đổi mật khẩu',
+                  onPressed: () => showChangeOwnPasswordDialog(context),
+                  icon: const Icon(Icons.key_rounded),
+                ),
                 IconButton(
                   tooltip: 'Đăng xuất',
                   onPressed: logout,
@@ -92,6 +116,7 @@ class _Sidebar extends StatelessWidget {
     required this.location,
     required this.isActive,
     required this.onNavigate,
+    required this.onChangePassword,
     required this.onLogout,
     required this.member,
   });
@@ -99,6 +124,7 @@ class _Sidebar extends StatelessWidget {
   final String location;
   final bool Function(String) isActive;
   final void Function(String) onNavigate;
+  final VoidCallback onChangePassword;
   final VoidCallback onLogout;
   final Staff? member;
 
@@ -134,7 +160,8 @@ class _Sidebar extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               children: [
                 for (final entry in _adminNavEntries)
-                  _item(entry, active: isActive(entry.path)),
+                  if (!entry.adminOnly || (member?.isAdmin ?? false))
+                    _item(entry, active: isActive(entry.path)),
                 const SizedBox(height: 8),
                 Divider(color: Colors.white.withValues(alpha: 0.12), height: 24),
                 _link(
@@ -196,6 +223,12 @@ class _Sidebar extends StatelessWidget {
                           ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Đổi mật khẩu',
+                      onPressed: onChangePassword,
+                      icon: const Icon(Icons.key_rounded,
+                          color: Colors.white70, size: 19),
                     ),
                     IconButton(
                       tooltip: 'Đăng xuất',

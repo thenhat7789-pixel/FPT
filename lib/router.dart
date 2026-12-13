@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import 'core/app_info.dart';
 import 'data/store.dart';
+import 'pages/admin/accounts_page.dart';
 import 'pages/admin/dashboard_page.dart';
 import 'pages/admin/login_page.dart';
 import 'pages/admin/order_detail_page.dart';
@@ -33,6 +34,12 @@ GoRouter buildRouter(Store store) {
         return '/admin/login';
       }
       if (isLogin && store.isLoggedIn) {
+        return '/admin';
+      }
+      if (store.isLoggedIn &&
+          !store.isAdmin &&
+          (path.startsWith('/admin/tai-khoan') ||
+              path.startsWith('/admin/goi-cuoc'))) {
         return '/admin';
       }
       return null;
@@ -105,6 +112,10 @@ GoRouter buildRouter(Store store) {
           GoRoute(
             path: '/admin/goi-cuoc',
             builder: (context, state) => const AdminPackagesPage(),
+          ),
+          GoRoute(
+            path: '/admin/tai-khoan',
+            builder: (context, state) => const AdminAccountsPage(),
           ),
         ],
       ),
