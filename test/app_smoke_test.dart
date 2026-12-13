@@ -169,5 +169,34 @@ void main() {
     expect(await store.changeOwnPassword('999999', '111111'), isTrue);
     store.logout();
     expect(store.login('baopq', '111111'), isTrue);
+    store.logout();
+
+    // Quên mật khẩu trên trang đăng nhập
+    router.go('/admin/login');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quên mật khẩu?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quên mật khẩu'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Tên đăng nhập *'),
+      'ktv01',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Số điện thoại đã đăng ký *'),
+      '0912345678',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Mật khẩu mới *'),
+      '777888',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Xác nhận mật khẩu mới *'),
+      '777888',
+    );
+    await tester.tap(find.text('Đặt lại mật khẩu'));
+    await tester.pumpAndSettle();
+
+    expect(store.login('ktv01', '777888'), isTrue);
   });
 }

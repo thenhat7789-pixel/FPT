@@ -440,6 +440,31 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> resetPasswordByRecovery({
+    required String username,
+    required String phone,
+    required String newPassword,
+  }) async {
+    final cleanUser = username.trim().toLowerCase();
+    final cleanPhone = phone.replaceAll(RegExp(r'\s+'), '');
+    final index = staff.indexWhere(
+      (s) =>
+          s.active &&
+          s.username.toLowerCase() == cleanUser &&
+          s.phone.isNotEmpty &&
+          s.phone.replaceAll(RegExp(r'\s+'), '') == cleanPhone,
+    );
+    if (index < 0) return false;
+    final updated = staff[index].copyWith(password: newPassword);
+    staff[index] = updated;
+    if (currentStaff?.id == updated.id) {
+      currentStaff = updated;
+    }
+    await _saveStaff();
+    notifyListeners();
+    return true;
+  }
+
   // ---------------------------------------------------------------------
   // Đăng nhập
   // ---------------------------------------------------------------------

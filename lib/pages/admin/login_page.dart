@@ -196,6 +196,27 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                       ? 'Vui lòng nhập mật khẩu'
                       : null,
                 ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: _submitting
+                        ? null
+                        : () => _openForgotPassword(context),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text(
+                      'Quên mật khẩu?',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -358,6 +379,176 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
     setState(() => _submitting = false);
     if (!context.mounted) return;
     context.go('/admin');
+  }
+
+  Future<void> _openForgotPassword(BuildContext context) async {
+    final recoveredUsername = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _ForgotPasswordDialog(
+        initialUsername: _username.text.trim(),
+      ),
+    );
+    if (recoveredUsername != null && mounted) {
+      _username.text = recoveredUsername;
+      _password.clear();
+      setState(() => _error = null);
+    }
+  }
+}
+
+class _ForgotPasswordDialog extends StatefulWidget {
+  const _ForgotPasswordDialog({this.initialUsername = ''});
+
+  final String initialUsername;
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _username;
+  final _phone = TextEditingController();
+  final _newPassword = TextEditingController();
+  final _confirmPassword = TextEditingController();
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _username = TextEditingController(text: widget.initialUsername);
+  }
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _phone.dispose();
+    _newPassword.dispose();
+    _confirmPassword.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Quên mật khẩu'),
+      content: SizedBox(
+        width: 400,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Nhập tên đăng nhập và số điện thoại đã đăng ký để đặt lại mật khẩu mới.',
+                  style: TextStyle(fontSize: 13, color: BrandColor.muted),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _username,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên đăng nhập *',
+                    hintText: 'VD: admin, ktv01',
+                    prefixIcon: Icon(Icons.person_outline_rounded),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty)
+                      ? 'Nhập tên đăng nhập'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _phone,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Số điện thoại đã đăng ký *',
+                    hintText: 'VD: 0896464628',
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty)
+                      ? 'Nhập số điện thoại để xác minh'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _newPassword,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Mật khẩu mới *',
+                    hintText: 'Tối thiểu 6 ký tự',
+                    prefixIcon: Icon(Icons.lock_outline_rounded),
+                  ),
+                  validator: (v) => (v == null || v.length < 6)
+                      ? 'Mật khẩu mới tối thiểu 6 ký tự'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _confirmPassword,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Xác nhận mật khẩu mới *',
+                    prefixIcon: Icon(Icons.lock_reset_rounded),
+                  ),
+                  validator: (v) => v != _newPassword.text
+                      ? 'Mật khẩu xác nhận không khớp'
+                      : null,
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _error!,
+                    style: const TextStyle(
+                      color: BrandColor.danger,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Đặt lại mật khẩu'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _submit() async {
+    setState(() => _error = null);
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final ok = await context.read<Store>().resetPasswordByRecovery(
+          username: _username.text,
+          phone: _phone.text,
+          newPassword: _newPassword.text,
+        );
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _error =
+            'Tên đăng nhập hoặc SĐT không khớp (hoặc tài khoản đã bị khóa). '
+            'Liên hệ Quản trị viên nếu cần hỗ trợ.';
+      });
+      return;
+    }
+
+    Navigator.of(context).pop(_username.text.trim());
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đã đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.'),
+      ),
+    );
   }
 }
 
