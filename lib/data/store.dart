@@ -1,0 +1,459 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/formatters.dart';
+import '../core/validators.dart';
+import 'models.dart';
+import 'seed.dart';
+import 'storage.dart';
+
+/// Nguồn dữ liệu duy nhất của ứng dụng.
+/// Mọi thao tác đều đi qua đây để dễ thay thế bằng Firebase sau này.
+class Store extends ChangeNotifier {
+  Store(this._storage);
+
+  final Storage _storage;
+
+  static const String _packagesKey = 'packages';
+  static const String _ordersKey = 'orders';
+  static const String _ticketsKey = 'tickets';
+  static const String _staffKey = 'staff';
+  static const String _orderSeqKey = 'orderSeq';
+  static const String _ticketSeqKey = 'ticketSeq';
+  static const String _sessionKey = 'session';
+
+  List<PackageItem> packages = [];
+  List<Order> orders = [];
+  List<Ticket> tickets = [];
+  List<Staff> staff = [];
+
+  Staff? currentStaff;
+  int _orderSeq = 0;
+  int _ticketSeq = 0;
+  bool isReady = false;
+
+  bool get isLoggedIn => currentStaff != null;
+  bool get isAdmin => currentStaff?.isAdmin ?? false;
+
+  Future<void> load() async {
+    packages = [...(_readList(_packagesKey, PackageItem.fromJson) ?? seedPackages())];
+    orders = [...(_readList(_ordersKey, Order.fromJson) ?? seedOrders())];
+    tickets = [...(_readList(_ticketsKey, Ticket.fromJson) ?? seedTickets())];
+    staff = [...(_readList(_staffKey, Staff.fromJson) ?? seedStaff())];
+
+    _orderSeq = int.tryParse(_storage.read(_orderSeqKey) ?? '') ??
+        sequenceFromCodes(orders.map((o) => o.code));
+    _ticketSeq = int.tryParse(_storage.read(_ticketSeqKey) ?? '') ??
+        sequenceFromCodes(tickets.map((t) => t.code));
+
+    final sessionId = _storage.read(_sessionKey);
+    if (sessionId != null) {
+      currentStaff = _firstWhereOrNull(staff, (s) => s.id == sessionId);
+    }
+
+    isReady = true;
+    notifyListeners();
+    await _savePackages();
+    await _saveOrders();
+    await _saveTickets();
+    await _saveStaff();
+  }
+
+  // ---------------------------------------------------------------------
+  // Truy vấn gói cước
+  // ---------------------------------------------------------------------
+
+  List<PackageItem> get activePackages {
+    final list = packages.where((p) => p.active).toList()
+      ..sort((a, b) => a.sort.compareTo(b.sort));
+    return list;
+  }
+
+  List<PackageItem> packagesOf(PackageType type) =>
+      activePackages.where((p) => p.type == type).toList();
+
+  List<PackageItem> get popularPackages =>
+      activePackages.where((p) => p.popular).toList();
+
+  PackageItem? packageById(String id) =>
+      _firstWhereOrNull(packages, (p) => p.id == id);
+
+  // ---------------------------------------------------------------------
+  // Truy vấn đơn / phiếu
+  // ---------------------------------------------------------------------
+
+  List<Order> get ordersSorted {
+    final list = [...orders]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  List<Ticket> get ticketsSorted {
+    final list = [...tickets]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  Order? orderByCode(String code) {
+    final normalized = code.trim().toUpperCase();
+    return _firstWhereOrNull(
+        orders, (o) => o.code.toUpperCase() == normalized);
+  }
+
+  Ticket? ticketByCode(String code) {
+    final normalized = code.trim().toUpperCase();
+    return _firstWhereOrNull(
+        tickets, (t) => t.code.toUpperCase() == normalized);
+  }
+
+  /// Tra cứu theo mã + 4 số cuối điện thoại để không lộ dữ liệu khách khác.
+  Order? lookupOrder(String code, String last4) {
+    final order = orderByCode(code);
+    if (order == null) return null;
+    if (phoneLast4(order.phone) != last4.replaceAll(RegExp(r'\D'), '')) {
+      return null;
+    }
+    return order;
+  }
+
+  Ticket? lookupTicket(String code, String last4) {
+    final ticket = ticketByCode(code);
+    if (ticket == null) return null;
+    if (phoneLast4(ticket.phone) != last4.replaceAll(RegExp(r'\D'), '')) {
+      return null;
+    }
+    return ticket;
+  }
+
+  // ---------------------------------------------------------------------
+  // Nhân sự
+  // ---------------------------------------------------------------------
+
+  List<Staff> get technicians =>
+      staff.where((s) => s.role == StaffRole.technician && s.active).toList();
+
+  String staffName(String? id) {
+    if (id == null || id.isEmpty) return 'Chưa phân công';
+    final member = _firstWhereOrNull(staff, (s) => s.id == id);
+    return member?.name ?? id;
+  }
+
+  Staff? staffById(String? id) =>
+      id == null ? null : _firstWhereOrNull(staff, (s) => s.id == id);
+
+  // ---------------------------------------------------------------------
+  // Đơn đăng ký
+  // ---------------------------------------------------------------------
+
+  Future<Order> createOrder({
+    required PackageItem package,
+    required String customerName,
+    required String phone,
+    required String address,
+    required String ward,
+    required DateTime appointmentDate,
+    required String slot,
+    String note = '',
+    double? latitude,
+    double? longitude,
+  }) async {
+    final now = DateTime.now();
+    _orderSeq += 1;
+    final order = Order(
+      code: buildCode(prefix: 'LH', time: now, sequence: _orderSeq),
+      packageId: package.id,
+      packageName: package.name,
+      price: package.price,
+      customerName: customerName.trim(),
+      phone: normalizePhone(phone),
+      address: address.trim(),
+      ward: ward,
+      appointmentDate: appointmentDate,
+      slot: slot,
+      note: note.trim(),
+      createdAt: now,
+      latitude: latitude,
+      longitude: longitude,
+      timeline: [
+        TimelineEvent(
+          label: OrderStatus.moi.label,
+          note: 'Khách đăng ký trực tuyến',
+          at: now,
+          by: 'Hệ thống',
+        ),
+      ],
+    );
+
+    orders.insert(0, order);
+    await _saveOrders();
+    await _storage.write(_orderSeqKey, '$_orderSeq');
+    notifyListeners();
+    return order;
+  }
+
+  Future<void> updateOrderStatus(
+    String code,
+    OrderStatus status, {
+    String note = '',
+  }) async {
+    final index = orders.indexWhere((o) => o.code == code);
+    if (index < 0) return;
+
+    final current = orders[index];
+    final event = TimelineEvent(
+      label: status.label,
+      note: note.trim(),
+      at: DateTime.now(),
+      by: currentStaff?.name ?? 'Quản trị',
+    );
+    orders[index] = current.copyWith(
+      status: status,
+      timeline: [...current.timeline, event],
+    );
+    await _saveOrders();
+    notifyListeners();
+  }
+
+  Future<void> assignOrder(String code, String? staffId) async {
+    final index = orders.indexWhere((o) => o.code == code);
+    if (index < 0) return;
+    final current = orders[index];
+
+    if (staffId == null) {
+      orders[index] = current.copyWith(removeAssignee: true);
+    } else {
+      final event = TimelineEvent(
+        label: 'Phân công kỹ thuật viên',
+        note: staffName(staffId),
+        at: DateTime.now(),
+        by: currentStaff?.name ?? 'Quản trị',
+      );
+      orders[index] = current.copyWith(
+        assignedTo: staffId,
+        timeline: [...current.timeline, event],
+      );
+    }
+    await _saveOrders();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
+  // Phiếu báo hỏng
+  // ---------------------------------------------------------------------
+
+  Future<Ticket> createTicket({
+    required String customerName,
+    required String phone,
+    required String address,
+    required TicketCategory category,
+    required String description,
+    double? latitude,
+    double? longitude,
+  }) async {
+    final now = DateTime.now();
+    _ticketSeq += 1;
+    final ticket = Ticket(
+      code: buildCode(prefix: 'BH', time: now, sequence: _ticketSeq),
+      customerName: customerName.trim(),
+      phone: normalizePhone(phone),
+      address: address.trim(),
+      category: category,
+      description: description.trim(),
+      createdAt: now,
+      latitude: latitude,
+      longitude: longitude,
+      timeline: [
+        TimelineEvent(
+          label: TicketStatus.moi.label,
+          note: 'Khách gửi báo hỏng trực tuyến',
+          at: now,
+          by: 'Hệ thống',
+        ),
+      ],
+    );
+
+    tickets.insert(0, ticket);
+    await _saveTickets();
+    await _storage.write(_ticketSeqKey, '$_ticketSeq');
+    notifyListeners();
+    return ticket;
+  }
+
+  Future<void> updateTicketStatus(
+    String code,
+    TicketStatus status, {
+    String note = '',
+  }) async {
+    final index = tickets.indexWhere((t) => t.code == code);
+    if (index < 0) return;
+
+    final current = tickets[index];
+    final event = TimelineEvent(
+      label: status.label,
+      note: note.trim(),
+      at: DateTime.now(),
+      by: currentStaff?.name ?? 'Quản trị',
+    );
+    tickets[index] = current.copyWith(
+      status: status,
+      timeline: [...current.timeline, event],
+    );
+    await _saveTickets();
+    notifyListeners();
+  }
+
+  Future<void> assignTicket(String code, String? staffId) async {
+    final index = tickets.indexWhere((t) => t.code == code);
+    if (index < 0) return;
+    final current = tickets[index];
+
+    if (staffId == null) {
+      tickets[index] = current.copyWith(removeAssignee: true);
+    } else {
+      final event = TimelineEvent(
+        label: 'Phân công kỹ thuật viên',
+        note: staffName(staffId),
+        at: DateTime.now(),
+        by: currentStaff?.name ?? 'Quản trị',
+      );
+      tickets[index] = current.copyWith(
+        assignedTo: staffId,
+        timeline: [...current.timeline, event],
+      );
+    }
+    await _saveTickets();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
+  // Quản trị gói cước
+  // ---------------------------------------------------------------------
+
+  Future<void> upsertPackage(PackageItem package) async {
+    final index = packages.indexWhere((p) => p.id == package.id);
+    if (index >= 0) {
+      packages[index] = package;
+    } else {
+      packages.add(package);
+    }
+    await _savePackages();
+    notifyListeners();
+  }
+
+  Future<void> togglePackageActive(String id) async {
+    final index = packages.indexWhere((p) => p.id == id);
+    if (index < 0) return;
+    packages[index] = packages[index].copyWith(
+      active: !packages[index].active,
+    );
+    await _savePackages();
+    notifyListeners();
+  }
+
+  Future<void> deletePackage(String id) async {
+    packages.removeWhere((p) => p.id == id);
+    await _savePackages();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
+  // Đăng nhập
+  // ---------------------------------------------------------------------
+
+  bool login(String username, String password) {
+    final member = _firstWhereOrNull(
+      staff,
+      (s) =>
+          s.username.toLowerCase() == username.trim().toLowerCase() &&
+          s.password == password &&
+          s.active,
+    );
+    if (member == null) return false;
+
+    currentStaff = member;
+    _storage.write(_sessionKey, member.id);
+    notifyListeners();
+    return true;
+  }
+
+  void logout() {
+    currentStaff = null;
+    _storage.delete(_sessionKey);
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
+  // Thống kê
+  // ---------------------------------------------------------------------
+
+  int orderCount([OrderStatus? status]) => status == null
+      ? orders.length
+      : orders.where((o) => o.status == status).length;
+
+  int ticketCount([TicketStatus? status]) => status == null
+      ? tickets.length
+      : tickets.where((t) => t.status == status).length;
+
+  int ordersCreatedOn(DateTime day) => orders
+      .where((o) =>
+          o.createdAt.year == day.year &&
+          o.createdAt.month == day.month &&
+          o.createdAt.day == day.day)
+      .length;
+
+  // ---------------------------------------------------------------------
+  // Tiện ích nội bộ
+  // ---------------------------------------------------------------------
+
+  Future<void> resetDemoData() async {
+    packages = [...seedPackages()];
+    orders = [...seedOrders()];
+    tickets = [...seedTickets()];
+    staff = [...seedStaff()];
+    _orderSeq = sequenceFromCodes(orders.map((o) => o.code));
+    _ticketSeq = sequenceFromCodes(tickets.map((t) => t.code));
+    await _savePackages();
+    await _saveOrders();
+    await _saveTickets();
+    await _saveStaff();
+    await _storage.write(_orderSeqKey, '$_orderSeq');
+    await _storage.write(_ticketSeqKey, '$_ticketSeq');
+    notifyListeners();
+  }
+
+  List<T>? _readList<T>(
+    String key,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    final raw = _storage.read(key);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return null;
+      return decoded
+          .map((e) => fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (error) {
+      debugPrint('Không đọc được dữ liệu $key: $error');
+      return null;
+    }
+  }
+
+  Future<void> _savePackages() => _storage.write(
+      _packagesKey, jsonEncode(packages.map((e) => e.toJson()).toList()));
+
+  Future<void> _saveOrders() => _storage.write(
+      _ordersKey, jsonEncode(orders.map((e) => e.toJson()).toList()));
+
+  Future<void> _saveTickets() => _storage.write(
+      _ticketsKey, jsonEncode(tickets.map((e) => e.toJson()).toList()));
+
+  Future<void> _saveStaff() =>
+      _storage.write(_staffKey, jsonEncode(staff.map((e) => e.toJson()).toList()));
+}
+
+T? _firstWhereOrNull<T>(Iterable<T> items, bool Function(T) test) {
+  for (final item in items) {
+    if (test(item)) return item;
+  }
+  return null;
+}
