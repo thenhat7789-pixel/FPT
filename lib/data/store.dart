@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/formatters.dart';
@@ -366,6 +368,16 @@ class Store extends ChangeNotifier {
     );
   }
 
+  bool isEmailTaken(String email, {String? excludeId}) {
+    final normalized = email.trim().toLowerCase();
+    if (normalized.isEmpty) return false;
+    return staff.any(
+      (s) => s.id != excludeId && s.email.toLowerCase() == normalized,
+    );
+  }
+
+  bool get _hasFirebase => Firebase.apps.isNotEmpty;
+
   bool canModifyAccount(String id) {
     if (currentStaff?.id == id) return false;
     final target = _firstWhereOrNull(staff, (s) => s.id == id);
@@ -465,15 +477,161 @@ class Store extends ChangeNotifier {
     return true;
   }
 
+  Future<String?> registerStaffAccount({
+    required String name,
+    required String username,
+    required String email,
+    required String password,
+    String phone = '',
+    String area = '',
+    StaffRole role = StaffRole.technician,
+    bool signInAfterRegister = false,
+  }) async {
+    final cleanName = name.trim();
+    final cleanUser = username.trim();
+    final cleanEmail = email.trim().toLowerCase();
+
+    if (isUsernameTaken(cleanUser)) {
+      return 'Tên đăng nhập này đã tồn tại.';
+    }
+    if (isEmailTaken(cleanEmail)) {
+      return 'Gmail này đã được sử dụng cho tài khoản khác.';
+    }
+
+    if (_hasFirebase) {
+      try {
+        final credential =
+            await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: cleanEmail,
+          password: password,
+        );
+        await credential.user?.updateDisplayName(cleanName);
+        if (!signInAfterRegister) {
+          await FirebaseAuth.instance.signOut();
+        }
+      } on FirebaseAuthException catch (e) {
+        return _firebaseAuthError(e);
+      }
+    }
+
+    final member = Staff(
+      id: 'stf_${DateTime.now().millisecondsSinceEpoch}',
+      name: cleanName,
+      username: cleanUser,
+      password: password,
+      role: role,
+      email: cleanEmail,
+      phone: phone.trim(),
+      area: area.trim(),
+      active: true,
+    );
+    staff.add(member);
+    if (signInAfterRegister) {
+      currentStaff = member;
+      await _storage.write(_sessionKey, member.id);
+    }
+    await _saveStaff();
+    notifyListeners();
+    return null;
+  }
+
+  Future<String?> sendPasswordResetEmail(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      return 'Vui lòng nhập địa chỉ Gmail hợp lệ.';
+    }
+
+    if (_hasFirebase) {
+      try {
+        await FirebaseAuth.instance.sendPasswordResetEmail(email: cleanEmail);
+        return null;
+      } on FirebaseAuthException catch (e) {
+        return _firebaseAuthError(e);
+      }
+    }
+
+    final exists = staff.any(
+      (s) => s.active && s.email.toLowerCase() == cleanEmail,
+    );
+    if (!exists) {
+      return 'Không tìm thấy tài khoản hoạt động với Gmail này.';
+    }
+    return null;
+  }
+
   // ---------------------------------------------------------------------
   // Đăng nhập
   // ---------------------------------------------------------------------
 
-  bool login(String username, String password) {
+  Future<String?> loginWithAuth(String identifier, String password) async {
+    final clean = identifier.trim().toLowerCase();
     final member = _firstWhereOrNull(
       staff,
       (s) =>
-          s.username.toLowerCase() == username.trim().toLowerCase() &&
+          s.username.toLowerCase() == clean ||
+          (s.email.isNotEmpty && s.email.toLowerCase() == clean),
+    );
+    if (member != null && !member.active) {
+      return 'Tài khoản này đã bị khóa.';
+    }
+
+    final emailToAuth = clean.contains('@') ? clean : (member?.email ?? '');
+    if (_hasFirebase && emailToAuth.isNotEmpty) {
+      try {
+        final credential =
+            await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: emailToAuth,
+          password: password,
+        );
+        final Staff loggedIn;
+        if (member != null) {
+          loggedIn = member.copyWith(password: password);
+          final idx = staff.indexWhere((s) => s.id == member.id);
+          if (idx >= 0) staff[idx] = loggedIn;
+        } else {
+          final fbUser = credential.user;
+          final rawName = fbUser?.displayName?.trim() ?? '';
+          loggedIn = Staff(
+            id: fbUser?.uid ?? 'stf_${DateTime.now().millisecondsSinceEpoch}',
+            name: rawName.isNotEmpty ? rawName : emailToAuth.split('@').first,
+            username: emailToAuth.split('@').first,
+            password: password,
+            role: emailToAuth == 'thenhat7789@gmail.com'
+                ? StaffRole.admin
+                : StaffRole.technician,
+            email: emailToAuth,
+            active: true,
+          );
+          staff.add(loggedIn);
+        }
+        currentStaff = loggedIn;
+        await _storage.write(_sessionKey, loggedIn.id);
+        await _saveStaff();
+        notifyListeners();
+        return null;
+      } on FirebaseAuthException catch (e) {
+        // Cho phép đăng nhập demo cục bộ nếu tài khoản mẫu chưa tạo trên Firebase Auth
+        if (member != null && member.password == password && member.active) {
+          currentStaff = member;
+          await _storage.write(_sessionKey, member.id);
+          notifyListeners();
+          return null;
+        }
+        return _firebaseAuthError(e);
+      }
+    }
+
+    if (login(identifier, password)) return null;
+    return 'Email/tên đăng nhập hoặc mật khẩu không đúng, hoặc tài khoản đã bị khóa.';
+  }
+
+  bool login(String username, String password) {
+    final clean = username.trim().toLowerCase();
+    final member = _firstWhereOrNull(
+      staff,
+      (s) =>
+          (s.username.toLowerCase() == clean ||
+              (s.email.isNotEmpty && s.email.toLowerCase() == clean)) &&
           s.password == password &&
           s.active,
     );
@@ -488,8 +646,25 @@ class Store extends ChangeNotifier {
   void logout() {
     currentStaff = null;
     _storage.delete(_sessionKey);
+    if (_hasFirebase) {
+      FirebaseAuth.instance.signOut();
+    }
     notifyListeners();
   }
+
+  String _firebaseAuthError(FirebaseAuthException e) => switch (e.code) {
+        'invalid-email' => 'Địa chỉ Gmail không đúng định dạng.',
+        'user-disabled' => 'Tài khoản này đã bị vô hiệu hóa.',
+        'user-not-found' ||
+        'wrong-password' ||
+        'invalid-credential' =>
+          'Gmail hoặc mật khẩu không đúng.',
+        'email-already-in-use' => 'Gmail này đã được đăng ký trước đó.',
+        'weak-password' => 'Mật khẩu quá yếu (tối thiểu 6 ký tự).',
+        'too-many-requests' =>
+          'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.',
+        _ => e.message ?? 'Không thể xác thực với Firebase (${e.code}).',
+      };
 
   // ---------------------------------------------------------------------
   // Thống kê

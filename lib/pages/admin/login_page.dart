@@ -159,15 +159,18 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                 TextFormField(
                   controller: _username,
                   textInputAction: TextInputAction.next,
-                  autofillHints: const [AutofillHints.username],
+                  autofillHints: const [
+                    AutofillHints.email,
+                    AutofillHints.username,
+                  ],
                   decoration: const InputDecoration(
-                    labelText: 'Tên đăng nhập',
-                    hintText: 'admin',
+                    labelText: 'Gmail hoặc tên đăng nhập',
+                    hintText: 'admin hoặc ten@gmail.com',
                     prefixIcon: Icon(Icons.person_outline_rounded),
                   ),
                   validator: (value) =>
                       (value ?? '').trim().isEmpty
-                          ? 'Vui lòng nhập tên đăng nhập'
+                          ? 'Vui lòng nhập Gmail hoặc tên đăng nhập'
                           : null,
                 ),
                 const SizedBox(height: 14),
@@ -265,6 +268,15 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
               label: Text(_submitting ? 'Đang đăng nhập…' : 'Đăng nhập'),
             ),
           ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _submitting ? null : () => _openRegister(context),
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+              label: const Text('Đăng ký tài khoản mới'),
+            ),
+          ),
           const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.all(13),
@@ -293,12 +305,6 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                 ),
                 const SizedBox(height: 8),
                 _demoAccount('admin', 'Quản trị viên'),
-                _demoAccount('ktv01', 'Kỹ thuật viên'),
-                const SizedBox(height: 4),
-                const Text(
-                  'Mật khẩu chung: 123456',
-                  style: TextStyle(fontSize: 11.5, color: BrandColor.muted),
-                ),
               ],
             ),
           ),
@@ -366,40 +372,52 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
     if (!mounted || !context.mounted) return;
 
     final store = context.read<Store>();
-    final ok = store.login(_username.text, _password.text);
+    final error = await store.loginWithAuth(_username.text, _password.text);
+    if (!mounted || !context.mounted) return;
 
-    if (!ok) {
+    if (error != null) {
       setState(() {
         _submitting = false;
-        _error = 'Tên đăng nhập hoặc mật khẩu không đúng, hoặc tài khoản đã bị khoá.';
+        _error = error;
       });
       return;
     }
 
     setState(() => _submitting = false);
-    if (!context.mounted) return;
     context.go('/admin');
   }
 
   Future<void> _openForgotPassword(BuildContext context) async {
-    final recoveredUsername = await showDialog<String>(
+    final recoveredEmail = await showDialog<String>(
       context: context,
       builder: (dialogContext) => _ForgotPasswordDialog(
-        initialUsername: _username.text.trim(),
+        initialEmail: _username.text.contains('@')
+            ? _username.text.trim()
+            : '',
       ),
     );
-    if (recoveredUsername != null && mounted) {
-      _username.text = recoveredUsername;
+    if (recoveredEmail != null && mounted) {
+      _username.text = recoveredEmail;
       _password.clear();
       setState(() => _error = null);
+    }
+  }
+
+  Future<void> _openRegister(BuildContext context) async {
+    final registered = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => const _RegisterAccountDialog(),
+    );
+    if (registered == true && mounted && context.mounted) {
+      context.go('/admin');
     }
   }
 }
 
 class _ForgotPasswordDialog extends StatefulWidget {
-  const _ForgotPasswordDialog({this.initialUsername = ''});
+  const _ForgotPasswordDialog({this.initialEmail = ''});
 
-  final String initialUsername;
+  final String initialEmail;
 
   @override
   State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
@@ -407,23 +425,135 @@ class _ForgotPasswordDialog extends StatefulWidget {
 
 class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _username;
-  final _phone = TextEditingController();
-  final _newPassword = TextEditingController();
-  final _confirmPassword = TextEditingController();
+  late final TextEditingController _email;
+  bool _sending = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _username = TextEditingController(text: widget.initialUsername);
+    _email = TextEditingController(text: widget.initialEmail);
   }
 
   @override
   void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Quên mật khẩu qua Gmail'),
+      content: SizedBox(
+        width: 400,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Nhập địa chỉ Gmail đã đăng ký tài khoản. Hệ thống sẽ gửi đường dẫn đặt lại mật khẩu về hộp thư của bạn.',
+                style: TextStyle(fontSize: 13, color: BrandColor.muted),
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Gmail đã đăng ký *',
+                  hintText: 'VD: thenhat7789@gmail.com',
+                  prefixIcon: Icon(Icons.email_outlined),
+                ),
+                validator: (v) {
+                  final text = v?.trim() ?? '';
+                  if (text.isEmpty || !text.contains('@')) {
+                    return 'Nhập địa chỉ Gmail hợp lệ';
+                  }
+                  return null;
+                },
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _error!,
+                  style: const TextStyle(
+                    color: BrandColor.danger,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.of(context).pop(),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: _sending ? null : _submit,
+          child: Text(_sending ? 'Đang gửi...' : 'Gửi link qua Gmail'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _submit() async {
+    setState(() => _error = null);
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() => _sending = true);
+    final email = _email.text.trim();
+    final error = await context.read<Store>().sendPasswordResetEmail(email);
+    if (!mounted) return;
+    if (error != null) {
+      setState(() {
+        _sending = false;
+        _error = error;
+      });
+      return;
+    }
+
+    Navigator.of(context).pop(email);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Đã gửi link đặt lại mật khẩu tới $email. Kiểm tra hộp thư đến hoặc thư mục Spam.',
+        ),
+      ),
+    );
+  }
+}
+
+class _RegisterAccountDialog extends StatefulWidget {
+  const _RegisterAccountDialog();
+
+  @override
+  State<_RegisterAccountDialog> createState() => _RegisterAccountDialogState();
+}
+
+class _RegisterAccountDialogState extends State<_RegisterAccountDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _username = TextEditingController();
+  final _email = TextEditingController();
+  final _phone = TextEditingController();
+  final _password = TextEditingController();
+  final _confirmPassword = TextEditingController();
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
     _username.dispose();
+    _email.dispose();
     _phone.dispose();
-    _newPassword.dispose();
+    _password.dispose();
     _confirmPassword.dispose();
     super.dispose();
   }
@@ -431,9 +561,9 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Quên mật khẩu'),
+      title: const Text('Đăng ký tài khoản mới'),
       content: SizedBox(
-        width: 400,
+        width: 430,
         child: Form(
           key: _formKey,
           child: SingleChildScrollView(
@@ -442,45 +572,78 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'Nhập tên đăng nhập và số điện thoại đã đăng ký để đặt lại mật khẩu mới.',
+                  'Tạo tài khoản nhân viên mới gắn với Gmail để đăng nhập và khôi phục mật khẩu khi cần.',
                   style: TextStyle(fontSize: 13, color: BrandColor.muted),
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
+                  controller: _name,
+                  decoration: const InputDecoration(
+                    labelText: 'Họ và tên *',
+                    hintText: 'VD: Nguyễn Minh Nhật',
+                    prefixIcon: Icon(Icons.badge_outlined),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty)
+                      ? 'Nhập họ và tên'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
                   controller: _username,
                   decoration: const InputDecoration(
                     labelText: 'Tên đăng nhập *',
-                    hintText: 'VD: admin, ktv01',
+                    hintText: 'VD: nhatnm',
                     prefixIcon: Icon(Icons.person_outline_rounded),
                   ),
-                  validator: (v) => (v == null || v.trim().isEmpty)
-                      ? 'Nhập tên đăng nhập'
-                      : null,
+                  validator: (v) {
+                    final text = v?.trim() ?? '';
+                    if (text.length < 3) {
+                      return 'Tên đăng nhập tối thiểu 3 ký tự';
+                    }
+                    if (text.contains(' ')) {
+                      return 'Tên đăng nhập không chứa khoảng trắng';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _email,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Gmail *',
+                    hintText: 'VD: tenban@gmail.com',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                  validator: (v) {
+                    final text = v?.trim() ?? '';
+                    if (text.isEmpty || !text.contains('@')) {
+                      return 'Nhập địa chỉ Gmail hợp lệ';
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _phone,
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
-                    labelText: 'Số điện thoại đã đăng ký *',
-                    hintText: 'VD: 0896464628',
+                    labelText: 'Số điện thoại',
+                    hintText: '09xx xxx xxx',
                     prefixIcon: Icon(Icons.phone_outlined),
                   ),
-                  validator: (v) => (v == null || v.trim().isEmpty)
-                      ? 'Nhập số điện thoại để xác minh'
-                      : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
-                  controller: _newPassword,
+                  controller: _password,
                   obscureText: true,
                   decoration: const InputDecoration(
-                    labelText: 'Mật khẩu mới *',
+                    labelText: 'Mật khẩu *',
                     hintText: 'Tối thiểu 6 ký tự',
                     prefixIcon: Icon(Icons.lock_outline_rounded),
                   ),
                   validator: (v) => (v == null || v.length < 6)
-                      ? 'Mật khẩu mới tối thiểu 6 ký tự'
+                      ? 'Mật khẩu tối thiểu 6 ký tự'
                       : null,
                 ),
                 const SizedBox(height: 12),
@@ -488,10 +651,10 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
                   controller: _confirmPassword,
                   obscureText: true,
                   decoration: const InputDecoration(
-                    labelText: 'Xác nhận mật khẩu mới *',
+                    labelText: 'Xác nhận mật khẩu *',
                     prefixIcon: Icon(Icons.lock_reset_rounded),
                   ),
-                  validator: (v) => v != _newPassword.text
+                  validator: (v) => v != _password.text
                       ? 'Mật khẩu xác nhận không khớp'
                       : null,
                 ),
@@ -513,12 +676,12 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: _submit,
-          child: const Text('Đặt lại mật khẩu'),
+          onPressed: _submitting ? null : _submit,
+          child: Text(_submitting ? 'Đang tạo...' : 'Đăng ký'),
         ),
       ],
     );
@@ -528,25 +691,28 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
     setState(() => _error = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final ok = await context.read<Store>().resetPasswordByRecovery(
+    setState(() => _submitting = true);
+    final error = await context.read<Store>().registerStaffAccount(
+          name: _name.text,
           username: _username.text,
+          email: _email.text,
           phone: _phone.text,
-          newPassword: _newPassword.text,
+          password: _password.text,
+          signInAfterRegister: true,
         );
     if (!mounted) return;
-    if (!ok) {
+    if (error != null) {
       setState(() {
-        _error =
-            'Tên đăng nhập hoặc SĐT không khớp (hoặc tài khoản đã bị khóa). '
-            'Liên hệ Quản trị viên nếu cần hỗ trợ.';
+        _submitting = false;
+        _error = error;
       });
       return;
     }
 
-    Navigator.of(context).pop(_username.text.trim());
+    Navigator.of(context).pop(true);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Đã đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.'),
+        content: Text('Đăng ký tài khoản thành công!'),
       ),
     );
   }

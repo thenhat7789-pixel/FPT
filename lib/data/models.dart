@@ -282,6 +282,7 @@ class Staff {
     required this.username,
     required this.password,
     required this.role,
+    this.email = '',
     this.phone = '',
     this.area = '',
     this.active = true,
@@ -292,6 +293,7 @@ class Staff {
   final String username;
   final String password;
   final StaffRole role;
+  final String email;
   final String phone;
   final String area;
   final bool active;
@@ -303,6 +305,7 @@ class Staff {
     String? username,
     String? password,
     StaffRole? role,
+    String? email,
     String? phone,
     String? area,
     bool? active,
@@ -313,6 +316,7 @@ class Staff {
         username: username ?? this.username,
         password: password ?? this.password,
         role: role ?? this.role,
+        email: email ?? this.email,
         phone: phone ?? this.phone,
         area: area ?? this.area,
         active: active ?? this.active,
@@ -324,6 +328,7 @@ class Staff {
         'username': username,
         'password': password,
         'role': role.name,
+        'email': email,
         'phone': phone,
         'area': area,
         'active': active,
@@ -335,6 +340,7 @@ class Staff {
         username: _asString(json['username']),
         password: _asString(json['password']),
         role: _enumByName(StaffRole.values, json['role'], StaffRole.technician),
+        email: _asString(json['email']),
         phone: _asString(json['phone']),
         area: _asString(json['area']),
         active: json['active'] != false,

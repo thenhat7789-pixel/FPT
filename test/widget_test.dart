@@ -128,7 +128,8 @@ void main() {
       expect(store.packages, isNotEmpty);
       expect(store.orders, isNotEmpty);
       expect(store.tickets, isNotEmpty);
-      expect(store.technicians.length, 3);
+      expect(store.staff.length, 1);
+      expect(store.staff.first.isAdmin, isTrue);
       expect(store.isLoggedIn, isFalse);
     });
 
@@ -205,6 +206,12 @@ void main() {
     });
 
     test('phân công kỹ thuật viên cập nhật đơn và lịch sử', () async {
+      await store.registerStaffAccount(
+        name: 'Trần Minh Khoa',
+        username: 'ktv01',
+        email: 'ktv01@gmail.com',
+        password: '123456',
+      );
       final order = store.orders.first;
       final technician = store.technicians.first;
 

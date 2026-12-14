@@ -40,6 +40,7 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
       if (keyword.isEmpty) return true;
       return member.name.toLowerCase().contains(keyword) ||
           member.username.toLowerCase().contains(keyword) ||
+          member.email.toLowerCase().contains(keyword) ||
           member.phone.toLowerCase().contains(keyword) ||
           member.area.toLowerCase().contains(keyword);
     }).toList();
@@ -385,6 +386,14 @@ class _StaffTile extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (member.email.isNotEmpty)
+                    Text(
+                      member.email,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: BrandColor.muted,
+                      ),
+                    ),
                   if (member.phone.isNotEmpty)
                     Text(
                       'SĐT: ${member.phone}',
@@ -444,11 +453,14 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _name;
   late final TextEditingController _username;
+  late final TextEditingController _email;
   late final TextEditingController _password;
   late final TextEditingController _phone;
   late final TextEditingController _area;
   late StaffRole _role;
   late bool _active;
+  bool _saving = false;
+  String? _error;
 
   bool get _isEditing => widget.member != null;
 
@@ -458,6 +470,7 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
     final m = widget.member;
     _name = TextEditingController(text: m?.name ?? '');
     _username = TextEditingController(text: m?.username ?? '');
+    _email = TextEditingController(text: m?.email ?? '');
     _password = TextEditingController();
     _phone = TextEditingController(text: m?.phone ?? '');
     _area = TextEditingController(text: m?.area ?? '');
@@ -469,6 +482,7 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
   void dispose() {
     _name.dispose();
     _username.dispose();
+    _email.dispose();
     _password.dispose();
     _phone.dispose();
     _area.dispose();
@@ -523,6 +537,28 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
                       excludeId: widget.member?.id,
                     )) {
                       return 'Tên đăng nhập này đã tồn tại';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _email,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Gmail *',
+                    hintText: 'VD: tenban@gmail.com',
+                  ),
+                  validator: (v) {
+                    final text = v?.trim() ?? '';
+                    if (text.isEmpty || !text.contains('@')) {
+                      return 'Nhập địa chỉ Gmail hợp lệ';
+                    }
+                    if (store.isEmailTaken(
+                      text,
+                      excludeId: widget.member?.id,
+                    )) {
+                      return 'Gmail này đã được dùng cho tài khoản khác';
                     }
                     return null;
                   },
@@ -607,6 +643,17 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
                       ? (value) => setState(() => _active = value)
                       : null,
                 ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _error!,
+                    style: const TextStyle(
+                      color: BrandColor.danger,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -614,27 +661,60 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: _save,
-          child: Text(_isEditing ? 'Lưu thay đổi' : 'Tạo tài khoản'),
+          onPressed: _saving ? null : _save,
+          child: Text(_saving
+              ? 'Đang lưu...'
+              : (_isEditing ? 'Lưu thay đổi' : 'Tạo tài khoản')),
         ),
       ],
     );
   }
 
   Future<void> _save() async {
+    setState(() => _error = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final store = context.read<Store>();
     final existing = widget.member;
+    if (existing == null) {
+      setState(() => _saving = true);
+      final error = await store.registerStaffAccount(
+        name: _name.text,
+        username: _username.text,
+        email: _email.text,
+        password: _password.text,
+        phone: _phone.text,
+        area: _area.text,
+        role: _role,
+        signInAfterRegister: false,
+      );
+      if (!mounted) return;
+      if (error != null) {
+        setState(() {
+          _saving = false;
+          _error = error;
+        });
+        return;
+      }
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã tạo tài khoản ${_username.text.trim()}.'),
+        ),
+      );
+      return;
+    }
+
     final member = Staff(
-      id: existing?.id ?? 'stf_${DateTime.now().millisecondsSinceEpoch}',
+      id: existing.id,
       name: _name.text.trim(),
       username: _username.text.trim(),
-      password: existing?.password ?? _password.text,
+      password: existing.password,
       role: _role,
+      email: _email.text.trim().toLowerCase(),
       phone: _phone.text.trim(),
       area: _area.text.trim(),
       active: _active,
@@ -644,11 +724,7 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
     Navigator.of(context).pop();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          _isEditing
-              ? 'Đã cập nhật tài khoản ${member.username}.'
-              : 'Đã tạo tài khoản ${member.username}.',
-        ),
+        content: Text('Đã cập nhật tài khoản ${member.username}.'),
       ),
     );
   }

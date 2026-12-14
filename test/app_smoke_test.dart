@@ -114,25 +114,15 @@ void main() {
     expect(find.text('Quản lý bảng giá'), findsOneWidget);
   });
 
-  testWidgets('quản lý tài khoản, phân quyền và đổi mật khẩu', (tester) async {
+  testWidgets('quản lý tài khoản, phân quyền, đăng ký và quên mật khẩu qua Gmail',
+      (tester) async {
     final (store, router) = await pumpApp(tester);
 
-    // Kỹ thuật viên không vào được trang tài khoản và gói cước
-    final tech = store.staff.firstWhere((s) => !s.isAdmin);
-    expect(store.login(tech.username, tech.password), isTrue);
+    // Mặc định chỉ có duy nhất tài khoản admin
+    expect(store.staff.length, 1);
+    expect(store.staff.first.username, 'admin');
 
-    router.go('/admin/tai-khoan');
-    await tester.pumpAndSettle();
-    expect(find.text('Quản lý tài khoản'), findsNothing);
-    expect(find.textContaining('Xin chào'), findsOneWidget);
-
-    router.go('/admin/goi-cuoc');
-    await tester.pumpAndSettle();
-    expect(find.text('Quản lý bảng giá'), findsNothing);
-
-    store.logout();
-
-    // Quản trị viên vào trang tài khoản, thêm nhân sự và đổi mật khẩu
+    // Quản trị viên vào trang tài khoản, thêm nhân sự mới có Gmail
     expect(store.login('admin', '123456'), isTrue);
     router.go('/admin/tai-khoan');
     await tester.pumpAndSettle();
@@ -151,6 +141,10 @@ void main() {
       'baopq',
     );
     await tester.enterText(
+      find.widgetWithText(TextFormField, 'Gmail *'),
+      'baopq@gmail.com',
+    );
+    await tester.enterText(
       find.widgetWithText(TextFormField, 'Mật khẩu khởi tạo *'),
       '654321',
     );
@@ -159,44 +153,72 @@ void main() {
 
     expect(find.text('Phạm Quốc Bảo'), findsOneWidget);
     expect(find.text('@baopq'), findsOneWidget);
+    expect(find.text('baopq@gmail.com'), findsOneWidget);
 
-    // Đổi mật khẩu tài khoản mới và đăng nhập lại bằng mật khẩu mới
+    // Đổi mật khẩu và kiểm tra kỹ thuật viên không vào được trang quản trị viên
     final created = store.staff.firstWhere((s) => s.username == 'baopq');
     await store.resetStaffPassword(created.id, '999999');
     store.logout();
-    expect(store.login('baopq', '999999'), isTrue);
+    expect(store.login('baopq@gmail.com', '999999'), isTrue);
     expect(await store.changeOwnPassword('wrong', '111111'), isFalse);
     expect(await store.changeOwnPassword('999999', '111111'), isTrue);
-    store.logout();
-    expect(store.login('baopq', '111111'), isTrue);
+
+    router.go('/admin/tai-khoan');
+    await tester.pumpAndSettle();
+    expect(find.text('Quản lý tài khoản'), findsNothing);
+    expect(find.textContaining('Xin chào'), findsOneWidget);
+
+    router.go('/admin/goi-cuoc');
+    await tester.pumpAndSettle();
+    expect(find.text('Quản lý bảng giá'), findsNothing);
     store.logout();
 
-    // Quên mật khẩu trên trang đăng nhập
+    // Đăng ký tài khoản mới từ màn hình đăng nhập
+    router.go('/admin/login');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Đăng ký tài khoản mới'));
+    await tester.pumpAndSettle();
+    expect(find.text('Đăng ký tài khoản mới'), findsWidgets);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Họ và tên *'),
+      'Lê Hoàng Nam',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Tên đăng nhập *'),
+      'namlh',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Gmail *'),
+      'namlh@gmail.com',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Mật khẩu *'),
+      '555666',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Xác nhận mật khẩu *'),
+      '555666',
+    );
+    await tester.tap(find.text('Đăng ký'));
+    await tester.pumpAndSettle();
+    expect(store.isLoggedIn, isTrue);
+    expect(store.currentStaff?.email, 'namlh@gmail.com');
+    store.logout();
+
+    // Quên mật khẩu qua Gmail trên trang đăng nhập
     router.go('/admin/login');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Quên mật khẩu?'));
     await tester.pumpAndSettle();
-    expect(find.text('Quên mật khẩu'), findsOneWidget);
+    expect(find.text('Quên mật khẩu qua Gmail'), findsOneWidget);
 
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Tên đăng nhập *'),
-      'ktv01',
+      find.widgetWithText(TextFormField, 'Gmail đã đăng ký *'),
+      'namlh@gmail.com',
     );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Số điện thoại đã đăng ký *'),
-      '0912345678',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Mật khẩu mới *'),
-      '777888',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Xác nhận mật khẩu mới *'),
-      '777888',
-    );
-    await tester.tap(find.text('Đặt lại mật khẩu'));
+    await tester.tap(find.text('Gửi link qua Gmail'));
     await tester.pumpAndSettle();
-
-    expect(store.login('ktv01', '777888'), isTrue);
+    expect(find.text('Quên mật khẩu qua Gmail'), findsNothing);
   });
 }
