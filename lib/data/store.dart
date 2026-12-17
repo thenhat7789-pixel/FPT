@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:cloud_firestore/cloud_firestore.dart' as fs;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -34,6 +36,8 @@ class Store extends ChangeNotifier {
   int _orderSeq = 0;
   int _ticketSeq = 0;
   bool isReady = false;
+  final List<StreamSubscription<fs.QuerySnapshot<Map<String, dynamic>>>>
+      _fsSubs = [];
 
   bool get isLoggedIn => currentStaff != null;
   bool get isAdmin => currentStaff?.isAdmin ?? false;
@@ -54,12 +58,25 @@ class Store extends ChangeNotifier {
       currentStaff = _firstWhereOrNull(staff, (s) => s.id == sessionId);
     }
 
+    if (_hasFirebase) {
+      await _loadAndSubscribeFirestore();
+    }
+
     isReady = true;
     notifyListeners();
     await _savePackages();
     await _saveOrders();
     await _saveTickets();
     await _saveStaff();
+  }
+
+  @override
+  void dispose() {
+    for (final sub in _fsSubs) {
+      sub.cancel();
+    }
+    _fsSubs.clear();
+    super.dispose();
   }
 
   // ---------------------------------------------------------------------
@@ -186,6 +203,7 @@ class Store extends ChangeNotifier {
     );
 
     orders.insert(0, order);
+    await _fsSet('orders', order.code, order.toJson());
     await _saveOrders();
     await _storage.write(_orderSeqKey, '$_orderSeq');
     notifyListeners();
@@ -211,6 +229,7 @@ class Store extends ChangeNotifier {
       status: status,
       timeline: [...current.timeline, event],
     );
+    await _fsSet('orders', orders[index].code, orders[index].toJson());
     await _saveOrders();
     notifyListeners();
   }
@@ -234,6 +253,7 @@ class Store extends ChangeNotifier {
         timeline: [...current.timeline, event],
       );
     }
+    await _fsSet('orders', orders[index].code, orders[index].toJson());
     await _saveOrders();
     notifyListeners();
   }
@@ -274,6 +294,7 @@ class Store extends ChangeNotifier {
     );
 
     tickets.insert(0, ticket);
+    await _fsSet('tickets', ticket.code, ticket.toJson());
     await _saveTickets();
     await _storage.write(_ticketSeqKey, '$_ticketSeq');
     notifyListeners();
@@ -299,6 +320,7 @@ class Store extends ChangeNotifier {
       status: status,
       timeline: [...current.timeline, event],
     );
+    await _fsSet('tickets', tickets[index].code, tickets[index].toJson());
     await _saveTickets();
     notifyListeners();
   }
@@ -322,6 +344,7 @@ class Store extends ChangeNotifier {
         timeline: [...current.timeline, event],
       );
     }
+    await _fsSet('tickets', tickets[index].code, tickets[index].toJson());
     await _saveTickets();
     notifyListeners();
   }
@@ -337,6 +360,7 @@ class Store extends ChangeNotifier {
     } else {
       packages.add(package);
     }
+    await _fsSet('packages', package.id, package.toJson());
     await _savePackages();
     notifyListeners();
   }
@@ -347,12 +371,14 @@ class Store extends ChangeNotifier {
     packages[index] = packages[index].copyWith(
       active: !packages[index].active,
     );
+    await _fsSet('packages', packages[index].id, packages[index].toJson());
     await _savePackages();
     notifyListeners();
   }
 
   Future<void> deletePackage(String id) async {
     packages.removeWhere((p) => p.id == id);
+    await _fsDelete('packages', id);
     await _savePackages();
     notifyListeners();
   }
@@ -401,6 +427,7 @@ class Store extends ChangeNotifier {
     if (currentStaff?.id == member.id) {
       currentStaff = member;
     }
+    await _fsSet('staff', member.id, member.toJson());
     await _saveStaff();
     notifyListeners();
   }
@@ -410,6 +437,7 @@ class Store extends ChangeNotifier {
     final index = staff.indexWhere((s) => s.id == id);
     if (index < 0) return false;
     staff[index] = staff[index].copyWith(active: !staff[index].active);
+    await _fsSet('staff', staff[index].id, staff[index].toJson());
     await _saveStaff();
     notifyListeners();
     return true;
@@ -418,6 +446,7 @@ class Store extends ChangeNotifier {
   Future<bool> deleteStaff(String id) async {
     if (!canModifyAccount(id)) return false;
     staff.removeWhere((s) => s.id == id);
+    await _fsDelete('staff', id);
     await _saveStaff();
     notifyListeners();
     return true;
@@ -435,6 +464,7 @@ class Store extends ChangeNotifier {
       staff[index] = updated;
     }
     currentStaff = updated;
+    await _fsSet('staff', updated.id, updated.toJson());
     await _saveStaff();
     notifyListeners();
     return true;
@@ -448,6 +478,7 @@ class Store extends ChangeNotifier {
     if (currentStaff?.id == id) {
       currentStaff = updated;
     }
+    await _fsSet('staff', updated.id, updated.toJson());
     await _saveStaff();
     notifyListeners();
   }
@@ -472,6 +503,7 @@ class Store extends ChangeNotifier {
     if (currentStaff?.id == updated.id) {
       currentStaff = updated;
     }
+    await _fsSet('staff', updated.id, updated.toJson());
     await _saveStaff();
     notifyListeners();
     return true;
@@ -530,6 +562,7 @@ class Store extends ChangeNotifier {
       currentStaff = member;
       await _storage.write(_sessionKey, member.id);
     }
+    await _fsSet('staff', member.id, member.toJson());
     await _saveStaff();
     notifyListeners();
     return null;
@@ -606,6 +639,7 @@ class Store extends ChangeNotifier {
         }
         currentStaff = loggedIn;
         await _storage.write(_sessionKey, loggedIn.id);
+        await _fsSet('staff', loggedIn.id, loggedIn.toJson());
         await _saveStaff();
         notifyListeners();
         return null;
@@ -696,6 +730,9 @@ class Store extends ChangeNotifier {
     staff = [...seedStaff()];
     _orderSeq = sequenceFromCodes(orders.map((o) => o.code));
     _ticketSeq = sequenceFromCodes(tickets.map((t) => t.code));
+    if (_hasFirebase) {
+      await _resetFirestoreCollections();
+    }
     await _savePackages();
     await _saveOrders();
     await _saveTickets();
@@ -703,6 +740,170 @@ class Store extends ChangeNotifier {
     await _storage.write(_orderSeqKey, '$_orderSeq');
     await _storage.write(_ticketSeqKey, '$_ticketSeq');
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
+  // Đồng bộ Cloud Firestore
+  // ---------------------------------------------------------------------
+
+  Future<void> _loadAndSubscribeFirestore() async {
+    try {
+      final db = fs.FirebaseFirestore.instance;
+
+      final pkgSnap = await db.collection('packages').get();
+      if (pkgSnap.docs.isEmpty) {
+        await _seedCollection('packages', {
+          for (final p in seedPackages()) p.id: p.toJson(),
+        });
+      } else {
+        packages = pkgSnap.docs
+            .map((d) => PackageItem.fromJson(d.data()))
+            .toList();
+      }
+
+      final ordSnap = await db.collection('orders').get();
+      if (ordSnap.docs.isEmpty) {
+        await _seedCollection('orders', {
+          for (final o in seedOrders()) o.code: o.toJson(),
+        });
+      } else {
+        orders = ordSnap.docs.map((d) => Order.fromJson(d.data())).toList();
+      }
+
+      final tktSnap = await db.collection('tickets').get();
+      if (tktSnap.docs.isEmpty) {
+        await _seedCollection('tickets', {
+          for (final t in seedTickets()) t.code: t.toJson(),
+        });
+      } else {
+        tickets = tktSnap.docs.map((d) => Ticket.fromJson(d.data())).toList();
+      }
+
+      final stfSnap = await db.collection('staff').get();
+      if (stfSnap.docs.isEmpty) {
+        await _seedCollection('staff', {
+          for (final s in seedStaff()) s.id: s.toJson(),
+        });
+      } else {
+        staff = stfSnap.docs.map((d) => Staff.fromJson(d.data())).toList();
+      }
+
+      _orderSeq = sequenceFromCodes(orders.map((o) => o.code));
+      _ticketSeq = sequenceFromCodes(tickets.map((t) => t.code));
+      final sessionId = _storage.read(_sessionKey);
+      if (sessionId != null) {
+        currentStaff = _firstWhereOrNull(staff, (s) => s.id == sessionId);
+      }
+
+      for (final sub in _fsSubs) {
+        await sub.cancel();
+      }
+      _fsSubs.clear();
+
+      _fsSubs.addAll([
+        db.collection('packages').snapshots().listen((snap) {
+          packages =
+              snap.docs.map((d) => PackageItem.fromJson(d.data())).toList();
+          _savePackages();
+          notifyListeners();
+        }),
+        db.collection('orders').snapshots().listen((snap) {
+          orders = snap.docs.map((d) => Order.fromJson(d.data())).toList();
+          final maxSeq = sequenceFromCodes(orders.map((o) => o.code));
+          if (maxSeq > _orderSeq) _orderSeq = maxSeq;
+          _saveOrders();
+          notifyListeners();
+        }),
+        db.collection('tickets').snapshots().listen((snap) {
+          tickets = snap.docs.map((d) => Ticket.fromJson(d.data())).toList();
+          final maxSeq = sequenceFromCodes(tickets.map((t) => t.code));
+          if (maxSeq > _ticketSeq) _ticketSeq = maxSeq;
+          _saveTickets();
+          notifyListeners();
+        }),
+        db.collection('staff').snapshots().listen((snap) {
+          staff = snap.docs.map((d) => Staff.fromJson(d.data())).toList();
+          if (currentStaff != null) {
+            currentStaff =
+                _firstWhereOrNull(staff, (s) => s.id == currentStaff!.id);
+          }
+          _saveStaff();
+          notifyListeners();
+        }),
+      ]);
+    } catch (error) {
+      debugPrint('Không thể đồng bộ Firestore: $error');
+    }
+  }
+
+  Future<void> _seedCollection(
+    String name,
+    Map<String, Map<String, dynamic>> docs,
+  ) async {
+    final db = fs.FirebaseFirestore.instance;
+    final batch = db.batch();
+    for (final entry in docs.entries) {
+      batch.set(db.collection(name).doc(entry.key), entry.value);
+    }
+    await batch.commit();
+  }
+
+  Future<void> _resetFirestoreCollections() async {
+    try {
+      final db = fs.FirebaseFirestore.instance;
+      for (final name in ['packages', 'orders', 'tickets', 'staff']) {
+        final existing = await db.collection(name).get();
+        if (existing.docs.isNotEmpty) {
+          final batch = db.batch();
+          for (final doc in existing.docs) {
+            batch.delete(doc.reference);
+          }
+          await batch.commit();
+        }
+      }
+      await _seedCollection('packages', {
+        for (final p in packages) p.id: p.toJson(),
+      });
+      await _seedCollection('orders', {
+        for (final o in orders) o.code: o.toJson(),
+      });
+      await _seedCollection('tickets', {
+        for (final t in tickets) t.code: t.toJson(),
+      });
+      await _seedCollection('staff', {
+        for (final s in staff) s.id: s.toJson(),
+      });
+    } catch (error) {
+      debugPrint('Lỗi khôi phục dữ liệu Firestore: $error');
+    }
+  }
+
+  Future<void> _fsSet(
+    String collection,
+    String docId,
+    Map<String, dynamic> data,
+  ) async {
+    if (!_hasFirebase) return;
+    try {
+      await fs.FirebaseFirestore.instance
+          .collection(collection)
+          .doc(docId)
+          .set(data);
+    } catch (error) {
+      debugPrint('Lỗi ghi Firestore $collection/$docId: $error');
+    }
+  }
+
+  Future<void> _fsDelete(String collection, String docId) async {
+    if (!_hasFirebase) return;
+    try {
+      await fs.FirebaseFirestore.instance
+          .collection(collection)
+          .doc(docId)
+          .delete();
+    } catch (error) {
+      debugPrint('Lỗi xóa Firestore $collection/$docId: $error');
+    }
   }
 
   List<T>? _readList<T>(
